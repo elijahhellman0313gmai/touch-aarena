@@ -1,0 +1,213 @@
+<!--
+TouchArena — single-file HTML5 mobile game
+
+How to use:
+1) Create a GitHub repo (public/private) and add this file as index.html at the repo root.
+2) In the repo settings -> Pages -> set source to main branch / root (or use GitHub Pages). Your site will be available at https://<your-username>.github.io/<repo-name>/
+3) On your iPhone, open that URL in Safari. Create a shortcut: Shortcuts app -> + -> Add Action -> Scripting -> Open URL -> paste the GitHub Pages URL -> Add to Home Screen. That creates a one-tap launcher (a "shortcut") to open the game.
+
+Notes:
+- This game is touch-first and works on mobile Safari. No server required.
+- You can customize styles, art, difficulty inside the file.
+
+Game overview:
+- Touch and drag anywhere on the screen to move your player (blue ship).
+- While touching, the player auto-fires bullets at regular intervals.
+- Enemies spawn from the top and bottom and try to collide with the player.
+- Survive as long as you can. Score increases for each enemy destroyed.
+
+Enjoy! If you'd like a different genre (platformer, endless runner, tilt controls, two-player), tell me and I can make another.
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>TouchArena — Mobile Arena Shooter</title>
+  <style>
+    html,body{height:100%;margin:0;background:#0b1020;color:#fff;font-family:Inter,system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    #gameWrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+    canvas{width:100vw;height:100vh;display:block;touch-action:none;background:linear-gradient(180deg,#071026 0%,#07102a 60%,#001 100%)}
+    #hud{position:fixed;left:12px;top:12px;font-weight:600;font-size:16px;user-select:none}
+    #centerUI{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center}
+    button{background:#0ea5a4;border:0;padding:10px 16px;border-radius:12px;color:#022; font-weight:700}
+    #instructions{font-size:14px;opacity:0.9;margin-top:8px}
+  </style>
+</head>
+<body>
+  <div id="gameWrap">
+    <canvas id="c"></canvas>
+  </div>
+  <div id="hud">Score: <span id="score">0</span> • Lives: <span id="lives">3</span></div>
+  <div id="centerUI">
+    <div id="title" style="font-size:22px;font-weight:800;margin-bottom:8px">TouchArena</div>
+    <button id="startBtn">Tap to Start</button>
+    <div id="instructions">Touch & hold to move. While touching, your ship auto-fires. Avoid collisions. Reload page to restart if needed.</div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = innerWidth, H = innerHeight;
+  const dpr = Math.max(1, devicePixelRatio || 1);
+  canvas.width = W * dpr; canvas.height = H * dpr; canvas.style.width = W + 'px'; canvas.style.height = H + 'px'; ctx.setTransform(dpr,0,0,dpr,0,0);
+
+  let running = false;
+  const scoreEl = document.getElementById('score');
+  const livesEl = document.getElementById('lives');
+  const startBtn = document.getElementById('startBtn');
+  const centerUI = document.getElementById('centerUI');
+
+  // Game state
+  let touchActive = false;
+  let touchPos = {x: W/2, y: H/2};
+  let player = {x: W/2, y: H-120, r: 22, speed: 8, vx:0, vy:0, fireTick:0, fireRate:160};
+  let bullets = [];
+  let enemies = [];
+  let enemyTimer = 0;
+  let score = 0;
+  let lives = 3;
+  let last = performance.now();
+
+  function resize(){
+    W = innerWidth; H = innerHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  addEventListener('resize', resize);
+
+  function startGame(){
+    running = true; centerUI.style.display='none';
+    player.x = W/2; player.y = H - 120; bullets=[]; enemies=[]; score=0; lives=3; updateHUD();
+    last = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  startBtn.addEventListener('click', ()=> startGame());
+
+  // Input: pointer events work for mouse and touch
+  canvas.addEventListener('pointerdown', (e)=>{
+    touchActive = true; canvas.setPointerCapture(e.pointerId);
+    const rect = canvas.getBoundingClientRect(); touchPos.x = e.clientX - rect.left; touchPos.y = e.clientY - rect.top;
+  });
+  canvas.addEventListener('pointermove', (e)=>{
+    if(!touchActive) return; const rect = canvas.getBoundingClientRect(); touchPos.x = e.clientX - rect.left; touchPos.y = e.clientY - rect.top;
+  });
+  canvas.addEventListener('pointerup', (e)=>{ touchActive=false; try{canvas.releasePointerCapture(e.pointerId)}catch(e){} });
+  canvas.addEventListener('pointercancel', ()=>{ touchActive=false });
+
+  function spawnEnemy(){
+    // spawn from top or bottom, random x
+    const fromTop = Math.random() < 0.6;
+    const x = Math.random() * (W - 80) + 40;
+    const y = fromTop ? -30 : H + 30;
+    const angle = Math.atan2((H/2) - y, (W/2) - x);
+    const speed = 1.2 + Math.random()*2.0 + Math.min(2, score/20);
+    enemies.push({x,y,r:16+Math.random()*10, vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed, hp:1});
+  }
+
+  function updateHUD(){ scoreEl.textContent = score; livesEl.textContent = lives; }
+
+  function loop(now){
+    const dt = Math.min(40, now - last); last = now;
+    // clear
+    ctx.clearRect(0,0,W,H);
+
+    // Background stars (simple)
+    for(let i=0;i<40;i++){
+      const sx = (i*73)%W; const sy = ((i*97)+ (now/20))%H; ctx.fillStyle = 'rgba(255,255,255,0.03)'; ctx.fillRect(sx,sy,1.5,1.5);
+    }
+
+    // Player movement
+    if(touchActive){
+      const dx = touchPos.x - player.x; const dy = touchPos.y - player.y;
+      player.vx = dx * 0.12; player.vy = dy * 0.12;
+      player.x += player.vx; player.y += player.vy;
+      // clamp
+      player.x = Math.max(player.r, Math.min(W-player.r, player.x));
+      player.y = Math.max(player.r, Math.min(H-player.r, player.y));
+      // auto-fire
+      player.fireTick += dt;
+      if(player.fireTick > player.fireRate){
+        player.fireTick = 0; bullets.push({x:player.x, y:player.y- player.r - 8, vx:0, vy:-7, r:5});
+      }
+    } else {
+      // slow drift
+      player.x += (W/2 - player.x)*0.03;
+      player.y += (H - 120 - player.y)*0.03;
+    }
+
+    // bullets
+    for(let i=bullets.length-1;i>=0;i--){
+      const b = bullets[i]; b.x += b.vx; b.y += b.vy;
+      ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2); ctx.fillStyle='#8ef'; ctx.fill();
+      if(b.y < -10) bullets.splice(i,1);
+    }
+
+    // enemies spawn
+    enemyTimer += dt;
+    if(enemyTimer > 800 - Math.min(500, score*6)){
+      enemyTimer = 0; spawnEnemy();
+    }
+
+    // enemies update and draw
+    for(let i=enemies.length-1;i>=0;i--){
+      const e = enemies[i]; e.x += e.vx; e.y += e.vy;
+      // draw enemy
+      ctx.beginPath(); ctx.arc(e.x,e.y,e.r,0,Math.PI*2); ctx.fillStyle = '#ff6b6b'; ctx.fill();
+
+      // collide with bullets
+      for(let j=bullets.length-1;j>=0;j--){
+        const b = bullets[j]; const dx = b.x - e.x, dy = b.y - e.y; const dist = Math.hypot(dx,dy);
+        if(dist < b.r + e.r){ bullets.splice(j,1); e.hp--; if(e.hp<=0){ enemies.splice(i,1); score += 1; updateHUD(); break; } }
+      }
+
+      // collide with player
+      const dxp = player.x - e.x, dyp = player.y - e.y; if(Math.hypot(dxp,dyp) < player.r + e.r){
+        enemies.splice(i,1); lives -= 1; updateHUD();
+        // flash effect or knockback
+        player.x = Math.max(player.r, Math.min(W-player.r, player.x + (Math.random()*80-40)));
+        player.y = Math.max(player.r, Math.min(H-player.r, player.y + (Math.random()*80-40)));
+        if(lives <= 0){ endGame(); return; }
+      }
+
+      // remove offscreen
+      if(e.x < -100 || e.x > W+100 || e.y < -100 || e.y > H+100){ enemies.splice(i,1); }
+    }
+
+    // draw player (ship)
+    ctx.save(); ctx.translate(player.x, player.y);
+    // ship body
+    ctx.beginPath(); ctx.moveTo(0,-player.r-6); ctx.lineTo(player.r, player.r); ctx.lineTo(-player.r, player.r); ctx.closePath(); ctx.fillStyle = '#3ec6ff'; ctx.fill();
+    // cockpit
+    ctx.beginPath(); ctx.arc(0, -2, player.r*0.45, 0, Math.PI*2); ctx.fillStyle = '#022'; ctx.fill();
+    ctx.restore();
+
+    // score display (small)
+    ctx.font = '14px system-ui'; ctx.fillStyle='rgba(255,255,255,0.85)'; ctx.fillText('Score: '+score, 14, H-16);
+
+    if(running) requestAnimationFrame(loop);
+  }
+
+  function endGame(){
+    running = false;
+    centerUI.style.display='block'; document.getElementById('title').textContent = 'Game Over — Score: ' + score;
+    startBtn.textContent = 'Tap to Restart';
+  }
+
+  // prevent double-tap zoom on iOS
+  let lastTouchTime = 0; document.addEventListener('touchstart', (e)=>{const t = Date.now(); if(t - lastTouchTime < 300) e.preventDefault(); lastTouchTime = t;}, {passive:false});
+
+  // start if user navigates directly to file and clicks canvas
+  canvas.addEventListener('click', ()=>{ if(!running){ startGame(); }});
+
+  // friendly: if loaded on desktop show a hint
+  if(window.navigator.maxTouchPoints === 0){ document.getElementById('instructions').textContent += ' (On desktop: click & drag to move.)'; }
+
+})();
+</script>
+</body>
+</html>
